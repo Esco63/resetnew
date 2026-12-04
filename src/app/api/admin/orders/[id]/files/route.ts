@@ -150,7 +150,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
       }
     }
     try {
-      const updated = await syncOrderFromReceipts(id);
+      const updated = await syncOrderFromReceipts(id, { takeWorkDate: true });
       return NextResponse.json({ order: updated, readError });
     } catch (error) {
       return NextResponse.json({ error: (error as Error).message }, { status: 500 });
