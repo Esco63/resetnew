@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { disposalNetFromSasGross } from "@/lib/orders/invoice";
-import { describeDuplicate, findReceiptByHash, readAndStoreReceipt } from "@/lib/orders/sas";
+import {
+  describeDuplicate,
+  findReceiptByHash,
+  readAndStoreReceipt,
+  syncOrderFromReceipts,
+} from "@/lib/orders/sas";
 import { canReadReceipts } from "@/lib/orders/sas-extract";
 import { getOrder, getOrdersDb, requireAdmin } from "@/lib/orders/server";
 import {
@@ -121,20 +125,13 @@ export async function PUT(req: NextRequest, { params }: Params) {
 
   const order = await getOrder(id);
   if (!order) return NextResponse.json({ error: "Auftrag nicht gefunden." }, { status: 404 });
-  const column = ORDER_FILE_COLUMNS[kind];
-  const previous = order[column] as string | null;
+  if (order.status === "gesendet") {
+    return NextResponse.json({ error: "Die Rechnung ist schon gesendet." }, { status: 409 });
+  }
 
-  const patch: Partial<Order> = { [column]: body.path };
-  let readError: string | null = null;
   if (kind === "sas") {
-    // Bisherige Belege dieses Auftrags: eigene Uploads verschwinden, Belege aus der Liste werden wieder frei.
-    const { data: previousRows } = await db.from("sas_receipts").select("id, file_path").eq("order_id", id);
-    for (const row of previousRows ?? []) {
-      if (row.file_path.startsWith(`${id}/`)) await db.from("sas_receipts").delete().eq("id", row.id);
-      else await db.from("sas_receipts").update({ status: "gelesen", order_id: null }).eq("id", row.id);
-    }
-
-    // Beleg auch in der Beleg-Liste führen, damit Dubletten erkannt werden.
+    // Weiterer Beleg für diesen Auftrag – vorhandene Belege bleiben, Beträge werden addiert.
+    // Der Beleg landet auch in der Beleg-Liste, damit Dubletten erkannt werden.
     const hash = /^[0-9a-f]{64}$/.test(body.hash ?? "") ? body.hash! : null;
     const { data: row, error: rowError } = await db
       .from("sas_receipts")
@@ -143,22 +140,26 @@ export async function PUT(req: NextRequest, { params }: Params) {
       .single();
     if (rowError) return NextResponse.json({ error: rowError.message }, { status: 500 });
 
-    // Datum und Betrag direkt vom Beleg ablesen (falls eingerichtet).
+    let readError: string | null = null;
     if (canReadReceipts()) {
       try {
         const receipt = await readAndStoreReceipt(row.id);
-        if (receipt.receipt_date) patch.work_date = receipt.receipt_date;
-        if (receipt.gross !== null) {
-          patch.sas_gross = receipt.gross;
-          patch.disposal_net = disposalNetFromSasGross(Number(receipt.gross));
-        }
         if (receipt.error) readError = receipt.error;
       } catch (error) {
         readError = `Beleg gespeichert, aber nicht gelesen: ${(error as Error).message}`;
       }
     }
+    try {
+      const updated = await syncOrderFromReceipts(id);
+      return NextResponse.json({ order: updated, readError });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    }
   }
 
+  const column = ORDER_FILE_COLUMNS[kind];
+  const previous = order[column] as string | null;
+  const patch: Partial<Order> = { [column]: body.path };
   const { data, error } = await db
     .from("orders")
     .update(patch)
@@ -167,9 +168,9 @@ export async function PUT(req: NextRequest, { params }: Params) {
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Nur eigene Uploads des Auftrags löschen – Dateien aus der Beleg-Liste bleiben.
+  // Alte eigene Datei (z. B. ersetzte Auftragsmail) aufräumen.
   if (previous && previous !== body.path && previous.startsWith(`${id}/`)) {
     await db.storage.from(ORDERS_BUCKET).remove([previous]);
   }
-  return NextResponse.json({ order: data, readError });
+  return NextResponse.json({ order: data, readError: null });
 }

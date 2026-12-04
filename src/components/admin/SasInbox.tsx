@@ -140,19 +140,12 @@ export function SasInbox() {
     }
   }
 
-  const takenByReceipt = useMemo(
-    () => new Set(receipts.filter((r) => r.order_id).map((r) => r.order_id!)),
-    [receipts]
-  );
-  const ordersWithForeignReceipt = useMemo(
-    () =>
-      new Set(
-        orders
-          .filter((o) => o.sas_receipt_path && !receipts.some((r) => r.file_path === o.sas_receipt_path))
-          .map((o) => o.id)
-      ),
-    [orders, receipts]
-  );
+  // Ein Auftrag kann mehrere Belege haben – Anzahl für die Auswahl anzeigen.
+  const receiptCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of receipts) if (r.order_id) counts.set(r.order_id, (counts.get(r.order_id) ?? 0) + 1);
+    return counts;
+  }, [receipts]);
   const open = receipts.filter((r) => r.status !== "zugeordnet");
   const done = receipts.filter((r) => r.status === "zugeordnet");
   const orderById = new Map(orders.map((o) => [o.id, o]));
@@ -162,8 +155,8 @@ export function SasInbox() {
       <div>
         <h1 className="text-3xl font-black tracking-tight">SAS-Belege</h1>
         <p className="mt-1 text-slate-600">
-          Belege hochladen – Datum, Belegnummer und Betrag werden automatisch gelesen. Danach den
-          passenden Auftrag wählen.
+          Belege hochladen – Datum, Belegnummer und Betrag werden automatisch gelesen. Zuordnen geht
+          hier oder direkt im Auftrag; ein Auftrag kann mehrere Belege haben.
         </p>
       </div>
 
@@ -231,7 +224,7 @@ export function SasInbox() {
             </p>
           )}
           {open.map((receipt) => {
-            const candidates = rankOrders(orders, receipt, new Set([...takenByReceipt, ...ordersWithForeignReceipt]));
+            const candidates = rankOrders(orders, receipt, new Set());
             const selected = choice[receipt.id] ?? candidates[0]?.id ?? "";
             const busy = busyId === receipt.id;
             const duplicate = receipt.status === "doppelt";
@@ -314,6 +307,7 @@ export function SasInbox() {
                             {order.object_address || "Ohne Adresse"} · Mail{" "}
                             {dateLabel(order.mail_received_at ?? order.created_at)}
                             {order.work_date ? ` · Einsatz ${dateLabel(order.work_date)}` : ""}
+                            {receiptCount.get(order.id) ? ` · hat ${receiptCount.get(order.id)} Beleg(e)` : ""}
                           </option>
                         ))}
                       </select>
