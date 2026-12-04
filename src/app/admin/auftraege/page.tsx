@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChevronRight, Plus } from "lucide-react";
 import { AdminHeader } from "@/components/admin/AdminHeader";
 import { MailImportButton } from "@/components/admin/MailImportButton";
+import { SendAllButton } from "@/components/admin/SendAllButton";
 import { buildInvoicePreview, formatEuro } from "@/lib/orders/invoice";
 import { listOrders } from "@/lib/orders/server";
 import { ORDER_STATUS_LABELS, type Order, type OrderStatus } from "@/lib/orders/types";
@@ -85,6 +86,15 @@ export default async function AuftraegePage() {
               <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-slate-500">
                 {group.title} <span className="text-slate-400">({items.length})</span>
               </h2>
+              {group.status === "erledigt" && (
+                <div className="mb-3">
+                  <SendAllButton
+                    orders={items
+                      .filter((order) => order.invoice_number)
+                      .map((order) => ({ id: order.id, label: `${order.invoice_number} ${order.object_address}` }))}
+                  />
+                </div>
+              )}
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 {items.length === 0 ? (
                   <p className="px-4 py-3 text-sm text-slate-500">{group.empty}</p>

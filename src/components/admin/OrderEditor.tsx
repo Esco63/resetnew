@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ArrowLeft, CheckCircle2, FileText, Loader2, Send, Upload } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileText, Loader2, Upload } from "lucide-react";
 import { fileHash, prepareUploadFile, uploadWithTicket } from "@/lib/orders/client-upload";
 import { FilePreview } from "./FilePreview";
 import { OrderReceipts } from "./OrderReceipts";
 import { flash } from "./FlashMessage";
+import { InvoiceSend } from "./InvoiceSend";
 import {
   buildInvoicePreview,
   disposalNetFromSasGross,
@@ -180,7 +181,8 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  const locked = order.status === "gesendet";
+  // Mit Lexware-Rechnung ist der Auftrag festgeschrieben (Änderungen nur per Gutschrift in Lexware)
+  const locked = order.status === "gesendet" || Boolean(order.invoice_number);
   const preview = useMemo(
     () =>
       buildInvoicePreview({
@@ -405,6 +407,15 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
         )}
       </section>
 
+      <InvoiceSend
+        order={order}
+        onSent={(updated) => {
+          setOrder(updated);
+          setMessage({ type: "ok", text: `Rechnung ${updated.invoice_number} wurde verschickt.` });
+          router.refresh();
+        }}
+      />
+
       {message && (
         <p
           className={cn(
@@ -436,16 +447,6 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
               className="inline-flex items-center justify-center gap-1.5 rounded-full bg-orange-600 px-4 py-2.5 font-semibold text-white shadow hover:bg-orange-700 disabled:opacity-50"
             >
               <CheckCircle2 size={17} aria-hidden="true" /> Als erledigt markieren
-            </button>
-          )}
-          {order.status === "erledigt" && (
-            <button
-              type="button"
-              disabled
-              title="Kommt im nächsten Ausbauschritt (Lexware + Mailversand)"
-              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-slate-900 px-4 py-2.5 font-semibold text-white opacity-50"
-            >
-              <Send size={17} aria-hidden="true" /> Rechnung erstellen &amp; senden (bald)
             </button>
           )}
           <button
