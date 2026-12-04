@@ -165,9 +165,11 @@ export async function listOrderReceipts(orderId: string) {
 /**
  * Auftrag aus seinen Belegen neu berechnen (ein Auftrag kann mehrere Belege haben):
  *   SAS gesamt = Summe aller Belegbeträge, Entsorgung netto = Summe auf volle Euro aufgerundet,
- *   Beleg-Datei = erster Beleg, Einsatzdatum = frühestes Belegdatum, falls noch keins gesetzt.
+ *   Beleg-Datei = erster Beleg.
+ * Einsatzdatum = frühestes Belegdatum – beim Zuordnen/Hochladen immer (`takeWorkDate`),
+ * sonst nur, wenn noch keins gesetzt ist.
  */
-export async function syncOrderFromReceipts(orderId: string) {
+export async function syncOrderFromReceipts(orderId: string, { takeWorkDate = false } = {}) {
   const db = getOrdersDb();
   const order = await getOrder(orderId);
   if (!order) throw new Error("Auftrag nicht gefunden.");
@@ -184,7 +186,7 @@ export async function syncOrderFromReceipts(orderId: string) {
     sas_gross: gross,
     disposal_net: gross === null ? null : disposalNetFromSasGross(gross),
   };
-  if (!order.work_date && firstDate) patch.work_date = firstDate;
+  if (firstDate && (takeWorkDate || !order.work_date)) patch.work_date = firstDate;
 
   const { data, error } = await db.from("orders").update(patch).eq("id", orderId).select("*").single();
   if (error) throw new Error(error.message);
@@ -215,7 +217,7 @@ export async function assignReceipt(receiptId: string, orderId: string) {
     .single();
   if (error) throw new Error(error.message);
 
-  await syncOrderFromReceipts(orderId);
+  await syncOrderFromReceipts(orderId, { takeWorkDate: true });
   return data as SasReceipt;
 }
 

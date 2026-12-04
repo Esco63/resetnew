@@ -7,6 +7,7 @@ import { ArrowLeft, CheckCircle2, FileText, Loader2, Send, Upload } from "lucide
 import { fileHash, prepareUploadFile, uploadWithTicket } from "@/lib/orders/client-upload";
 import { FilePreview } from "./FilePreview";
 import { OrderReceipts } from "./OrderReceipts";
+import { flash } from "./FlashMessage";
 import {
   buildInvoicePreview,
   disposalNetFromSasGross,
@@ -43,6 +44,8 @@ const parseInput = (value: string) => {
   const parsed = Number(value.trim().replace(",", "."));
   return value.trim() === "" || !Number.isFinite(parsed) ? null : parsed;
 };
+/** „19063 Schwerin, Kantstraße 73, Müllplatz“ → „Kantstraße 73, Müllplatz“ */
+const shortAddress = (address: string) => address.replace(/^\d{5}\s+Schwerin,?\s*/i, "").trim();
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
 
 function draftFrom(order: Order): Draft {
@@ -221,15 +224,34 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
       }),
     });
     const data = (await res.json()) as { order?: Order; error?: string };
-    setSaving(false);
     if (!res.ok || !data.order) {
+      setSaving(false);
       setMessage({ type: "error", text: data.error || "Speichern fehlgeschlagen." });
       return;
     }
     setOrder(data.order);
     setDraft(draftFrom(data.order));
-    setMessage({ type: "ok", text: status === "erledigt" ? "Als erledigt markiert." : "Gespeichert." });
-    router.refresh();
+
+    // Danach direkt den nächsten noch offenen Auftrag öffnen
+    const name = shortAddress(data.order.object_address) || "Auftrag";
+    const done = status === "erledigt" ? "als erledigt markiert" : status === "storniert" ? "storniert" : "gespeichert";
+    try {
+      const nextRes = await fetch(`/api/admin/orders/${order.id}/next`, { cache: "no-store" });
+      const nextData = (await nextRes.json()) as { next?: { id: string; object_address: string } | null };
+      if (!nextRes.ok) throw new Error();
+      if (nextData.next) {
+        flash(`${name} ${done} – weiter mit ${shortAddress(nextData.next.object_address) || "dem nächsten Auftrag"}.`);
+        router.push(`/admin/auftraege/${nextData.next.id}`);
+      } else {
+        flash(`${name} ${done}. Alle offenen Aufträge sind bearbeitet.`);
+        router.push("/admin/auftraege");
+      }
+      window.scrollTo({ top: 0 });
+    } catch {
+      setSaving(false);
+      setMessage({ type: "ok", text: `${name} ${done}.` });
+      router.refresh();
+    }
   }
 
   return (
@@ -397,14 +419,14 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
       )}
 
       {!locked && (
-        <div className="sticky bottom-0 -mx-4 grid gap-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:mx-0 sm:flex sm:rounded-2xl sm:border">
+        <div className="sticky bottom-0 -mx-4 grid gap-2 border-t border-slate-200 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:mx-0 sm:flex sm:rounded-2xl sm:border sm:pb-3">
           <button
             type="button"
             onClick={() => save()}
             disabled={saving}
             className="rounded-full border border-slate-300 px-4 py-2.5 font-semibold hover:bg-slate-100 disabled:opacity-60"
           >
-            {saving ? "Speichere…" : "Speichern"}
+            {saving ? "Speichere…" : "Speichern & weiter"}
           </button>
           {order.status === "neu" && (
             <button

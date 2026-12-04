@@ -31,6 +31,23 @@ export async function getOrder(id: string) {
   return data as Order | null;
 }
 
+/** Noch nicht bearbeitet = Status „neu“ und es fehlen Stunden oder SAS-Beleg. */
+export const isOpenOrder = (order: Order) =>
+  order.status === "neu" && (!order.hours || !order.sas_receipt_path);
+
+const orderSortKey = (order: Order) => `${order.mail_received_at ?? order.created_at}|${order.id}`;
+
+/**
+ * Nächster offener Auftrag nach `currentId` (nach Eingang der Auftragsmail),
+ * am Ende wieder von vorn. `null`, wenn alles bearbeitet ist.
+ */
+export async function findNextOpenOrder(currentId: string) {
+  const orders = (await listOrders()).sort((a, b) => orderSortKey(a).localeCompare(orderSortKey(b)));
+  const index = orders.findIndex((order) => order.id === currentId);
+  const rotated = index === -1 ? orders : [...orders.slice(index + 1), ...orders.slice(0, index)];
+  return rotated.find((order) => order.id !== currentId && isOpenOrder(order)) ?? null;
+}
+
 const numberOrNull = (value: unknown) => {
   if (value === null || value === undefined || value === "") return null;
   const parsed = typeof value === "number" ? value : Number(String(value).replace(",", "."));

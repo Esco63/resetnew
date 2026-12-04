@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
 
 export const ADMIN_COOKIE = "reset_admin_session";
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 8;
+// 30 Tage: als App auf dem Handy nicht jeden Tag neu einloggen
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
 function getSecret() {
   return process.env.ADMIN_SESSION_SECRET || "dev-only-admin-session-secret";

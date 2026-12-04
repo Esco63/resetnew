@@ -16,7 +16,7 @@ export default async function AuftragPage({ params }: { params: Promise<{ id: st
   return (
     <main className="min-h-screen overflow-x-clip bg-slate-50 text-slate-900">
       <AdminHeader />
-      <OrderEditor initialOrder={order} />
+      <OrderEditor key={order.id} initialOrder={order} />
     </main>
   );
 }
