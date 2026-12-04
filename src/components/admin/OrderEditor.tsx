@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, CheckCircle2, FileText, Loader2, Send, Upload } from "lucide-react";
 import { fileHash, prepareUploadFile, uploadWithTicket } from "@/lib/orders/client-upload";
 import { FilePreview } from "./FilePreview";
+import { OrderReceipts } from "./OrderReceipts";
 import {
   buildInvoicePreview,
   disposalNetFromSasGross,
@@ -280,21 +281,19 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
             <input inputMode="decimal" placeholder="z. B. 3,5" value={draft.hours} disabled={locked} onChange={(e) => update("hours", e.target.value)} className={inputClass} />
           </label>
         </div>
-        <FileSlot
+        <OrderReceipts
           order={order}
-          kind="sas"
-          label="SAS-Beleg"
           locked={locked}
-          onUploaded={(updated) => {
+          onOrderChange={(updated) => {
             setOrder(updated);
-            // Vom Beleg gelesene Werte übernehmen, übrige Eingaben behalten
+            // Aus den Belegen berechnete Werte übernehmen, übrige Eingaben behalten
             setDraft((current) => ({
               ...current,
               work_date: updated.work_date ?? current.work_date,
-              sas_gross: updated.sas_gross !== null ? toInput(updated.sas_gross) : current.sas_gross,
-              disposal_net: updated.disposal_net !== null ? toInput(updated.disposal_net) : current.disposal_net,
+              sas_gross: toInput(updated.sas_gross),
+              disposal_net: toInput(updated.disposal_net),
             }));
-            if (updated.disposal_net !== null) setDisposalTouched(false);
+            setDisposalTouched(false);
           }}
         />
         <div className="grid grid-cols-2 gap-3">
@@ -317,7 +316,8 @@ export function OrderEditor({ initialOrder }: { initialOrder: Order }) {
           </label>
         </div>
         <p className="text-xs text-slate-500">
-          Entsorgung netto = SAS-Bruttobetrag auf volle Euro aufgerundet. Du kannst den Wert überschreiben.
+          SAS gesamt = Summe aller zugeordneten Belege. Entsorgung netto = diese Summe auf volle Euro
+          aufgerundet. Du kannst beide Werte überschreiben.
         </p>
         <label className="grid gap-1 text-sm font-medium text-slate-700">
           Notiz (nur intern)

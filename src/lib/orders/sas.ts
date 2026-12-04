@@ -139,6 +139,8 @@ export async function readAndStoreReceipt(id: string) {
       .select("*")
       .single();
     if (error) throw new Error(error.message);
+    // Neu gelesener Betrag soll auch im Auftrag stimmen.
+    if (updated.order_id) await syncOrderFromReceipts(updated.order_id);
     return updated as SasReceipt;
   } catch (readError) {
     const message = (readError as Error).message;
@@ -147,7 +149,49 @@ export async function readAndStoreReceipt(id: string) {
   }
 }
 
-/** Beleg einem Auftrag zuordnen: Datei, Betrag und Einsatzdatum gehen in den Auftrag. */
+/** Alle Belege eines Auftrags, ältester zuerst. */
+export async function listOrderReceipts(orderId: string) {
+  const { data, error } = await getOrdersDb()
+    .from("sas_receipts")
+    .select("*")
+    .eq("order_id", orderId)
+    .order("receipt_date", { ascending: true, nullsFirst: false })
+    .order("receipt_time", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as SasReceipt[];
+}
+
+/**
+ * Auftrag aus seinen Belegen neu berechnen (ein Auftrag kann mehrere Belege haben):
+ *   SAS gesamt = Summe aller Belegbeträge, Entsorgung netto = Summe auf volle Euro aufgerundet,
+ *   Beleg-Datei = erster Beleg, Einsatzdatum = frühestes Belegdatum, falls noch keins gesetzt.
+ */
+export async function syncOrderFromReceipts(orderId: string) {
+  const db = getOrdersDb();
+  const order = await getOrder(orderId);
+  if (!order) throw new Error("Auftrag nicht gefunden.");
+  if (order.status === "gesendet") return order;
+
+  const receipts = (await listOrderReceipts(orderId)).filter((r) => r.status !== "doppelt");
+  const withAmount = receipts.filter((r) => r.gross !== null);
+  const grossCents = withAmount.reduce((sum, r) => sum + Math.round(Number(r.gross) * 100), 0);
+  const gross = withAmount.length ? grossCents / 100 : null;
+  const firstDate = receipts.map((r) => r.receipt_date).find(Boolean) ?? null;
+
+  const patch: Partial<Order> = {
+    sas_receipt_path: receipts[0]?.file_path ?? null,
+    sas_gross: gross,
+    disposal_net: gross === null ? null : disposalNetFromSasGross(gross),
+  };
+  if (!order.work_date && firstDate) patch.work_date = firstDate;
+
+  const { data, error } = await db.from("orders").update(patch).eq("id", orderId).select("*").single();
+  if (error) throw new Error(error.message);
+  return data as Order;
+}
+
+/** Beleg einem Auftrag zuordnen. Weitere Belege des Auftrags bleiben erhalten, die Beträge werden addiert. */
 export async function assignReceipt(receiptId: string, orderId: string) {
   const db = getOrdersDb();
   const receipt = await getReceipt(receiptId);
@@ -158,25 +202,10 @@ export async function assignReceipt(receiptId: string, orderId: string) {
   if (receipt.status === "doppelt") {
     throw new Error("Der Beleg ist doppelt. Bitte löschen oder erst „Trotzdem behalten“ wählen.");
   }
+  if (receipt.order_id === orderId) return receipt;
 
-  // Bisher zugeordnete Belege lösen (am Auftrag oder am Beleg)
-  if (receipt.order_id && receipt.order_id !== orderId) await unassignReceipt(receiptId);
-  const { data: previous } = await db
-    .from("sas_receipts")
-    .select("id")
-    .eq("order_id", orderId)
-    .neq("id", receiptId);
-  for (const row of previous ?? []) await unassignReceipt(row.id);
-
-  const patch: Partial<Order> = { sas_receipt_path: receipt.file_path };
-  if (receipt.gross !== null) {
-    patch.sas_gross = receipt.gross;
-    patch.disposal_net = disposalNetFromSasGross(Number(receipt.gross));
-  }
-  if (receipt.receipt_date) patch.work_date = receipt.receipt_date;
-
-  const { error: orderError } = await db.from("orders").update(patch).eq("id", orderId);
-  if (orderError) throw new Error(orderError.message);
+  // Hing der Beleg an einem anderen Auftrag, dort lösen.
+  if (receipt.order_id) await unassignReceipt(receiptId);
 
   const { data, error } = await db
     .from("sas_receipts")
@@ -185,6 +214,8 @@ export async function assignReceipt(receiptId: string, orderId: string) {
     .select("*")
     .single();
   if (error) throw new Error(error.message);
+
+  await syncOrderFromReceipts(orderId);
   return data as SasReceipt;
 }
 
@@ -203,25 +234,20 @@ export async function keepReceipt(receiptId: string) {
     .select("*")
     .single();
   if (error) throw new Error(error.message);
+  if (receipt.order_id) await syncOrderFromReceipts(receipt.order_id);
   return data as SasReceipt;
 }
 
-/** Zuordnung aufheben; der Auftrag verliert Beleg und Entsorgungsbetrag wieder. */
+/** Zuordnung aufheben; der Auftrag wird aus den übrigen Belegen neu berechnet. */
 export async function unassignReceipt(receiptId: string) {
   const db = getOrdersDb();
   const receipt = await getReceipt(receiptId);
   if (!receipt) throw new Error("Beleg nicht gefunden.");
 
-  if (receipt.order_id) {
-    const order = await getOrder(receipt.order_id);
+  const orderId = receipt.order_id;
+  if (orderId) {
+    const order = await getOrder(orderId);
     if (order?.status === "gesendet") throw new Error("Für diesen Auftrag ist die Rechnung schon gesendet.");
-    if (order && order.sas_receipt_path === receipt.file_path) {
-      const { error } = await db
-        .from("orders")
-        .update({ sas_receipt_path: null, sas_gross: null, disposal_net: null })
-        .eq("id", order.id);
-      if (error) throw new Error(error.message);
-    }
   }
 
   const { data, error } = await db
@@ -231,5 +257,7 @@ export async function unassignReceipt(receiptId: string) {
     .select("*")
     .single();
   if (error) throw new Error(error.message);
+
+  if (orderId) await syncOrderFromReceipts(orderId);
   return data as SasReceipt;
 }
