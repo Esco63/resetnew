@@ -36,6 +36,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
 
     const patch = sanitizeOrderPatch((await req.json()) as Record<string, unknown>);
+    if (existing.invoice_number) {
+      return NextResponse.json(
+        { error: `Für diesen Auftrag gibt es schon die Rechnung ${existing.invoice_number}. Änderungen bitte per Gutschrift in Lexware.` },
+        { status: 409 }
+      );
+    }
     if (patch.status === "gesendet") {
       return NextResponse.json(
         { error: "Der Status „gesendet“ wird nur beim Rechnungsversand gesetzt." },

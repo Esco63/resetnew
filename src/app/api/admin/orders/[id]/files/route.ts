@@ -5,6 +5,7 @@ import {
   readAndStoreReceipt,
   syncOrderFromReceipts,
 } from "@/lib/orders/sas";
+import { getInvoicePdf } from "@/lib/orders/send";
 import { canReadReceipts } from "@/lib/orders/sas-extract";
 import { getOrder, getOrdersDb, requireAdmin } from "@/lib/orders/server";
 import {
@@ -47,6 +48,21 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const order = await getOrder(id);
   const path = order?.[ORDER_FILE_COLUMNS[kind]] as string | null | undefined;
+
+  // Rechnung noch nicht abgelegt → direkt aus Lexware holen (und dabei speichern)
+  if (!path && kind === "rechnung" && order?.lexware_invoice_id) {
+    try {
+      const pdf = await getInvoicePdf(order);
+      return new NextResponse(new Uint8Array(pdf), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `inline; filename="Rechnung_${order.invoice_number ?? "Lexware"}.pdf"`,
+        },
+      });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 502 });
+    }
+  }
   if (!path) return NextResponse.json({ error: "Keine Datei vorhanden." }, { status: 404 });
 
   const { data, error } = await getOrdersDb().storage.from(ORDERS_BUCKET).createSignedUrl(path, 120);

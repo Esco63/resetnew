@@ -173,7 +173,8 @@ export async function syncOrderFromReceipts(orderId: string, { takeWorkDate = fa
   const db = getOrdersDb();
   const order = await getOrder(orderId);
   if (!order) throw new Error("Auftrag nicht gefunden.");
-  if (order.status === "gesendet") return order;
+  // Nach Rechnungsstellung nichts mehr nachrechnen – die Lexware-Rechnung ist maßgeblich
+  if (order.status === "gesendet" || order.invoice_number) return order;
 
   const receipts = (await listOrderReceipts(orderId)).filter((r) => r.status !== "doppelt");
   const withAmount = receipts.filter((r) => r.gross !== null);
@@ -201,6 +202,7 @@ export async function assignReceipt(receiptId: string, orderId: string) {
   const order = await getOrder(orderId);
   if (!order) throw new Error("Auftrag nicht gefunden.");
   if (order.status === "gesendet") throw new Error("Für diesen Auftrag ist die Rechnung schon gesendet.");
+  if (order.invoice_number) throw new Error(`Für diesen Auftrag gibt es schon die Rechnung ${order.invoice_number}.`);
   if (receipt.status === "doppelt") {
     throw new Error("Der Beleg ist doppelt. Bitte löschen oder erst „Trotzdem behalten“ wählen.");
   }
@@ -250,6 +252,7 @@ export async function unassignReceipt(receiptId: string) {
   if (orderId) {
     const order = await getOrder(orderId);
     if (order?.status === "gesendet") throw new Error("Für diesen Auftrag ist die Rechnung schon gesendet.");
+    if (order?.invoice_number) throw new Error(`Für diesen Auftrag gibt es schon die Rechnung ${order.invoice_number}.`);
   }
 
   const { data, error } = await db
